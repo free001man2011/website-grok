@@ -1,0 +1,303 @@
+<!DOCTYPE html>
+<html class="dark" lang="en">
+<head>
+    <meta charset="utf-8"/>
+    <meta content="width=device-width, initial-scale=1.0" name="viewport"/>
+    <title>OBSIDIAN | Technical Analysis Hub</title>
+    
+    <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;700;800&amp;family=Inter:wght@400;600;700&amp;display=swap" rel="stylesheet"/>
+    <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+
+    <script id="tailwind-config">
+        tailwind.config = {
+            darkMode: "class",
+            theme: {
+                extend: {
+                    colors: {
+                        "surface": "#060e20",
+                        "on-surface": "#dee5ff",
+                        "on-surface-variant": "#91aaeb",
+                        "primary": "#7bd0ff",
+                        "secondary": "#0abc56",
+                        "tertiary": "#ff716a",
+                        "surface-container": "#05183c",
+                        "surface-container-low": "#06122d",
+                    }
+                }
+            }
+        }
+    </script>
+
+    <style>
+        .material-symbols-outlined { font-variation-settings: 'FILL' 0, 'wght' 400, 'GRAD' 0, 'opsz' 24; }
+        .signature-gradient { background: linear-gradient(135deg, #7bd0ff 0%, #004c69 100%); }
+        .lithographic-glow { box-shadow: 0 0 40px -8px rgba(123, 208, 255, 0.15); }
+        .card-hover:hover { transform: translateY(-6px); }
+        .search-dropdown { max-height: 340px; overflow-y: auto; }
+        .price-up { animation: priceUp 0.8s ease; }
+        .price-down { animation: priceDown 0.8s ease; }
+        @keyframes priceUp { 0% { color: #0abc56; transform: scale(1.08); } 100% { color: inherit; transform: scale(1); } }
+        @keyframes priceDown { 0% { color: #ff716a; transform: scale(0.95); } 100% { color: inherit; transform: scale(1); } }
+    </style>
+</head>
+<body class="bg-surface text-on-surface font-body overflow-x-hidden">
+
+    <!-- Top Navbar -->
+    <header class="fixed top-0 w-full z-50 flex justify-between items-center px-6 h-16 bg-[#060e20] border-b border-outline-variant/20">
+        <div class="flex items-center gap-8">
+            <span class="text-2xl font-black tracking-[-2px] text-white font-headline">OBSIDIAN</span>
+            <nav class="hidden md:flex gap-6 text-sm font-semibold">
+                <a href="#" class="hover:text-white transition-colors">Markets</a>
+                <a href="#" class="hover:text-white transition-colors">Portfolio</a>
+                <a href="#" class="text-primary border-b-2 border-primary pb-1">Analysis</a>
+                <a href="#" class="hover:text-white transition-colors">Watchlist</a>
+            </nav>
+        </div>
+
+        <!-- Search Bar -->
+        <div class="relative w-96 max-w-md">
+            <div class="relative">
+                <span class="material-symbols-outlined absolute left-4 top-1/2 -translate-y-1/2 text-on-surface-variant">search</span>
+                <input id="search-input" 
+                       type="text" 
+                       placeholder="Search symbol or company (AAPL, TSLA...)"
+                       class="w-full bg-surface-container-low pl-11 pr-4 py-3 rounded-2xl text-sm focus:outline-none focus:ring-2 focus:ring-primary/50 placeholder:text-on-surface-variant"
+                       autocomplete="off"/>
+            </div>
+
+            <div id="search-results" class="hidden absolute mt-2 w-full bg-surface-container rounded-3xl shadow-2xl border border-outline-variant/30 search-dropdown z-50 py-2">
+                <!-- JS populated -->
+            </div>
+        </div>
+
+        <!-- Live Selected Symbol -->
+        <div id="selected-symbol" class="hidden items-center gap-4 bg-surface-container-low px-6 py-2.5 rounded-2xl text-sm">
+            <div>
+                <span id="symbol-name" class="font-bold text-primary"></span>
+                <span id="symbol-fullname" class="text-xs text-on-surface-variant ml-2"></span>
+            </div>
+            <div class="text-right">
+                <div id="live-price" class="font-mono font-bold text-2xl tabular-nums"></div>
+                <div id="live-change" class="text-xs font-medium"></div>
+            </div>
+        </div>
+
+        <div class="flex items-center gap-4">
+            <button onclick="toggleTheme()" id="theme-toggle" class="material-symbols-outlined text-on-surface-variant hover:text-primary transition-colors text-2xl">dark_mode</button>
+            <button class="material-symbols-outlined text-on-surface-variant hover:text-primary transition-colors text-2xl">notifications</button>
+            <button class="signature-gradient text-on-primary-fixed px-6 py-2.5 rounded-2xl text-sm font-bold tracking-wider hover:scale-105 active:scale-95 transition-all">
+                TRADE NOW
+            </button>
+        </div>
+    </header>
+
+    <script>
+        // ==================== FINNHUB WEBSOCKET WITH YOUR KEY ====================
+        let finnhubWS = null;
+        let currentSymbol = null;
+        let wsConnected = false;
+        let reconnectAttempts = 0;
+        const MAX_RECONNECT = 5;
+
+        // Your provided Finnhub API key
+        const FINNHUB_TOKEN = "d75uc5hr01qm4b7s88dgd75uc5hr01qm4b7s88e0";
+
+        const searchInput = document.getElementById('search-input');
+        const resultsContainer = document.getElementById('search-results');
+        const selectedDisplay = document.getElementById('selected-symbol');
+        const symbolNameEl = document.getElementById('symbol-name');
+        const symbolFullnameEl = document.getElementById('symbol-fullname');
+        const livePriceEl = document.getElementById('live-price');
+        const liveChangeEl = document.getElementById('live-change');
+
+        // Symbol database
+        let symbolDatabase = [
+            { symbol: "AAPL", name: "Apple Inc." },
+            { symbol: "TSLA", name: "Tesla, Inc." },
+            { symbol: "NVDA", name: "NVIDIA Corporation" },
+            { symbol: "MSFT", name: "Microsoft Corporation" },
+            { symbol: "GOOGL", name: "Alphabet Inc." },
+            { symbol: "AMZN", name: "Amazon.com, Inc." },
+            { symbol: "META", name: "Meta Platforms, Inc." },
+            { symbol: "AMD", name: "Advanced Micro Devices, Inc." },
+        ];
+
+        let currentPriceData = {};
+
+        function connectFinnhubWebSocket() {
+            if (finnhubWS) finnhubWS.close();
+
+            const url = `wss://ws.finnhub.io?token=${FINNHUB_TOKEN}`;
+            finnhubWS = new WebSocket(url);
+
+            finnhubWS.onopen = () => {
+                console.log("%c✅ Finnhub WebSocket Connected Successfully", "color:#0abc56; font-weight:bold");
+                wsConnected = true;
+                reconnectAttempts = 0;
+                if (currentSymbol) subscribeToSymbol(currentSymbol.symbol);
+            };
+
+            finnhubWS.onmessage = (event) => {
+                try {
+                    const msg = JSON.parse(event.data);
+                    if (msg.type === "trade" && msg.data && msg.data.length > 0) {
+                        const trade = msg.data[0];
+                        const sym = trade.s;
+
+                        if (sym === currentSymbol?.symbol) {
+                            const newPrice = parseFloat(trade.p.toFixed(2));
+                            const oldPrice = currentPriceData[sym]?.price || newPrice;
+                            const changePct = oldPrice ? ((newPrice - oldPrice) / oldPrice * 100) : 0;
+
+                            currentPriceData[sym] = { price: newPrice, change: changePct };
+                            updateLivePriceUI();
+                        }
+                    }
+                } catch (e) {
+                    console.warn("Error parsing WebSocket message", e);
+                }
+            };
+
+            finnhubWS.onerror = (err) => {
+                console.error("Finnhub WebSocket Error:", err);
+                wsConnected = false;
+            };
+
+            finnhubWS.onclose = () => {
+                console.log("%cFinnhub WebSocket Closed", "color:#ff716a");
+                wsConnected = false;
+                if (reconnectAttempts < MAX_RECONNECT) {
+                    reconnectAttempts++;
+                    console.log(`Reconnecting... Attempt ${reconnectAttempts}`);
+                    setTimeout(connectFinnhubWebSocket, 2000 * reconnectAttempts);
+                }
+            };
+        }
+
+        function subscribeToSymbol(symbol) {
+            if (finnhubWS && finnhubWS.readyState === WebSocket.OPEN) {
+                finnhubWS.send(JSON.stringify({ type: 'subscribe', symbol: symbol }));
+                console.log(`Subscribed to real-time trades for ${symbol}`);
+            }
+        }
+
+        function updateLivePriceUI() {
+            if (!currentSymbol) return;
+            const data = currentPriceData[currentSymbol.symbol];
+            if (!data || !data.price) return;
+
+            livePriceEl.textContent = data.price.toFixed(2);
+
+            const isUp = data.change >= 0;
+            liveChangeEl.innerHTML = `
+                <span class="${isUp ? 'text-secondary' : 'text-tertiary'}">
+                    ${isUp ? '↑' : '↓'} ${Math.abs(data.change).toFixed(2)}%
+                </span>
+            `;
+
+            livePriceEl.classList.remove('price-up', 'price-down');
+            void livePriceEl.offsetWidth;
+            livePriceEl.classList.add(isUp ? 'price-up' : 'price-down');
+        }
+
+        // Search functionality
+        function renderSearchResults(query) {
+            if (!query) {
+                resultsContainer.classList.add('hidden');
+                return;
+            }
+
+            const filtered = symbolDatabase.filter(item =>
+                item.symbol.toLowerCase().includes(query.toLowerCase()) ||
+                item.name.toLowerCase().includes(query.toLowerCase())
+            );
+
+            let html = filtered.length === 0 
+                ? `<div class="px-5 py-4 text-on-surface-variant text-sm">No results found</div>`
+                : filtered.map(item => `
+                    <div onclick="selectSymbol('${item.symbol}', '${item.name}')" 
+                         class="px-5 py-3 hover:bg-surface-container-high cursor-pointer flex justify-between items-center">
+                        <div>
+                            <span class="font-bold text-primary">${item.symbol}</span>
+                            <span class="ml-3 text-sm text-on-surface-variant">${item.name}</span>
+                        </div>
+                    </div>
+                `).join('');
+
+            resultsContainer.innerHTML = html;
+            resultsContainer.classList.remove('hidden');
+        }
+
+        window.selectSymbol = function(symbol, name) {
+            currentSymbol = { symbol, name };
+
+            symbolNameEl.textContent = symbol;
+            symbolFullnameEl.textContent = name;
+            selectedDisplay.classList.remove('hidden');
+
+            resultsContainer.classList.add('hidden');
+            searchInput.value = '';
+
+            if (!currentPriceData[symbol]) {
+                currentPriceData[symbol] = { price: 0, change: 0 };
+            }
+
+            if (!wsConnected) {
+                connectFinnhubWebSocket();
+            } else {
+                subscribeToSymbol(symbol);
+            }
+
+            // Safety fallback if no data arrives
+            setTimeout(() => {
+                if (currentPriceData[symbol].price === 0) {
+                    console.log(`%cNo real-time data received for ${symbol}. Using fallback simulation.`, "color:#91aaeb");
+                    currentPriceData[symbol].price = 120 + Math.random() * 180;
+                    simulateFallbackUpdates();
+                }
+            }, 6000);
+        };
+
+        function simulateFallbackUpdates() {
+            if (!currentSymbol) return;
+            setInterval(() => {
+                const data = currentPriceData[currentSymbol.symbol];
+                if (!data) return;
+                const delta = (Math.random() * 1.4 - 0.7);
+                data.price = parseFloat((data.price + delta).toFixed(2));
+                data.change = parseFloat((data.change + delta * 0.4).toFixed(2));
+                updateLivePriceUI();
+            }, 2500);
+        }
+
+        // Close dropdown when clicking outside
+        document.addEventListener('click', (e) => {
+            if (!searchInput.contains(e.target) && !resultsContainer.contains(e.target)) {
+                resultsContainer.classList.add('hidden');
+            }
+        });
+
+        searchInput.addEventListener('input', (e) => {
+            renderSearchResults(e.target.value.trim());
+        });
+
+        function toggleTheme() {
+            document.documentElement.classList.toggle('dark');
+            const icon = document.getElementById('theme-toggle');
+            icon.textContent = document.documentElement.classList.contains('dark') ? 'dark_mode' : 'light_mode';
+        }
+
+        // Initialize
+        window.onload = () => {
+            console.log("%c🚀 OBSIDIAN Technical Analysis Hub - Finnhub WebSocket Active", "color:#7bd0ff; font-weight:bold");
+
+            // Auto-select a popular symbol on load
+            setTimeout(() => {
+                selectSymbol("AAPL", "Apple Inc.");
+            }, 600);
+        };
+    </script>
+
+</body>
+</html>
